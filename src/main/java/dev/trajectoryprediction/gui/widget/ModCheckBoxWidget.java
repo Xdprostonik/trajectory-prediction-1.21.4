@@ -34,6 +34,9 @@ public class ModCheckBoxWidget extends PressableWidget {
 	private int widgetH;
 	/** Rows outside the scroll viewport neither render nor accept clicks. */
 	private boolean rowVisible = true;
+	/** Visible scroll-list viewport (mouse Y must stay inside to accept clicks). */
+	private int viewportTop = Integer.MIN_VALUE;
+	private int viewportBottom = Integer.MAX_VALUE;
 
 	public ModCheckBoxWidget(int x, int y, int width, int height, String labelRu, String labelEn,
 			boolean initial, Consumer<Boolean> onChange) {
@@ -48,13 +51,47 @@ public class ModCheckBoxWidget extends PressableWidget {
 		this.widgetH = height;
 	}
 
+	// Yarn 1.21.4 signature is setDimensionsAndPosition(width, height, x, y).
+	// Calling it as (x, y, width, height) silently scrambled the widget's real
+	// bounds in ClickableWidget while our own render fields stayed correct -
+	// the cause of the phantom top-right clicks and untoggleable checkboxes.
 	@Override
-	public void setDimensionsAndPosition(int x, int y, int width, int height) {
-		super.setDimensionsAndPosition(x, y, width, height);
+	public void setDimensionsAndPosition(int width, int height, int x, int y) {
+		super.setDimensionsAndPosition(width, height, x, y);
 		this.widgetX = x;
 		this.widgetY = y;
 		this.widgetW = width;
 		this.widgetH = height;
+	}
+
+	@Override
+	public void setX(int x) {
+		super.setX(x);
+		this.widgetX = x;
+	}
+
+	@Override
+	public void setY(int y) {
+		super.setY(y);
+		this.widgetY = y;
+	}
+
+	@Override
+	public void setWidth(int width) {
+		super.setWidth(width);
+		this.widgetW = width;
+	}
+
+	@Override
+	public void setHeight(int height) {
+		super.setHeight(height);
+		this.widgetH = height;
+	}
+
+	/** Restricts clicks to the visible scroll-list rect (set by the screen). */
+	public void setViewportBounds(int top, int bottomExclusive) {
+		this.viewportTop = top;
+		this.viewportBottom = bottomExclusive;
 	}
 
 	@Override
@@ -64,10 +101,21 @@ public class ModCheckBoxWidget extends PressableWidget {
 
 	@Override
 	public boolean mouseClicked(double mouseX, double mouseY, int button) {
-		if (!this.rowVisible) {
+		if (button != 0 || !this.rowVisible) {
 			return false;
 		}
-		return super.mouseClicked(mouseX, mouseY, button);
+		// Strictly inside the visible scroll viewport...
+		if (mouseY < this.viewportTop || mouseY >= this.viewportBottom) {
+			return false;
+		}
+		// ...and strictly inside this row's own bounds (tracked fields, which
+		// mirror the real widget geometry after the setter fixes above).
+		if (mouseX < this.widgetX || mouseX >= this.widgetX + this.widgetW
+				|| mouseY < this.widgetY || mouseY >= this.widgetY + this.widgetH) {
+			return false;
+		}
+		onPress();
+		return true;
 	}
 
 	@Override
