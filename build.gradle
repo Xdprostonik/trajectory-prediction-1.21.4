@@ -33,7 +33,7 @@ processResources {
 // The mod targets Java 25 (Minecraft 1.21.4 itself runs fine on a JVM 25
 // thanks to Fabric Loader, and CI builds with JDK 25).
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
+	it.options.release = 21
 }
 
 java {
@@ -42,8 +42,8 @@ java {
 	// If you remove this line, sources will not be generated.
 	withSourcesJar()
 
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
 }
 
 jar {
