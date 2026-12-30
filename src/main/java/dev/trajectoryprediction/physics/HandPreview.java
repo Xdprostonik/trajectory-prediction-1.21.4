@@ -2,6 +2,7 @@ package dev.trajectoryprediction.physics;
 
 import java.util.Optional;
 
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.BowItem;
@@ -26,9 +27,14 @@ import net.minecraft.util.math.Vec3d;
  *
  * <p>Spawn rules mirror vanilla 1.21.4:</p>
  * <ul>
- *   <li>spawn point = eye position pushed 0.16 blocks along the look vector
- *       (projectile entities spawn at the eye; the small offset avoids
- *       immediately intersecting the thrower themselves),</li>
+ *   <li>spawn point = interpolated eye position
+ *       ({@code player.getCameraPosVec(tickDelta)}) lowered by the vanilla
+ *       {@code 0.10000000149011612} eye offset. Using the tick-interpolated
+ *       eye keeps the line glued to the crosshair while strafing/idling
+ *       instead of lagging one tick behind it. No forward parallax offset is
+ *       added to the simulated path - the long-range landing point is
+ *       calculated strictly from the eye center ({@link PhysicsEngine} only
+ *       blends the first drawn points slightly sideways for visual comfort),</li>
  *   <li>bow: speed = pullProgress * 3.0, pullProgress follows
  *       {@code BowItem.getPullProgress} and must be &gt;= 0.1 or vanilla
  *       refuses to fire,</li>
@@ -38,10 +44,12 @@ import net.minecraft.util.math.Vec3d;
  *       requirement), speed 2.5,</li>
  *   <li>thrown items (pearl, snowball, egg, splash/lingering potion, XP
  *       bottle, wind charge): speed 1.5 along the look vector <b>plus the
- *       thrower's current velocity</b>, so sprinting/jumping throws carry
- *       the player's momentum just like in vanilla,</li>
+ *       filtered thrower velocity</b> (see {@link #shooterVelocity}), so
+ *       sprinting/jumping throws carry the player's momentum just like in
+ *       vanilla without the standing-on-ground gravity artifact,</li>
  *   <li>fishing rod: local player only (only the local player tracks
- *       {@code fishHook} on the client), speed 0.5 plus player velocity.</li>
+ *       {@code fishHook} on the client), speed 0.5 plus the same filtered
+ *       thrower velocity.</li>
  * </ul>
  *
  * <p>Bow/crossbow/trident shots intentionally do <b>not</b> inherit the
@@ -50,6 +58,9 @@ import net.minecraft.util.math.Vec3d;
  * preview stays a clean center-line prediction.</p>
  */
 public final class HandPreview {
+	/** Vanilla spawn height offset: projectiles spawn at {@code eyeY - 0.10000000149011612}. */
+	private static final double VANILLA_SPAWN_EYE_OFFSET = 0.10000000149011612;
+
 	private HandPreview() {
 	}
 
@@ -66,12 +77,13 @@ public final class HandPreview {
 		if (player == null || player.isSpectator() || !player.isAlive()) {
 			return Optional.empty();
 		}
+		float tickDelta = currentTickDelta();
 		for (Hand hand : new Hand[]{Hand.MAIN_HAND, Hand.OFF_HAND}) {
 			ItemStack stack = player.getStackInHand(hand);
 			if (stack.isEmpty()) {
 				continue;
 			}
-			Optional<Preview> preview = forStack(player, stack);
+			Optional<Preview> preview = forStack(player, stack, tickDelta);
 			if (preview.isPresent()) {
 				return preview;
 			}
@@ -79,10 +91,13 @@ public final class HandPreview {
 		return Optional.empty();
 	}
 
-	private static Optional<Preview> forStack(PlayerEntity player, ItemStack stack) {
+	private static Optional<Preview> forStack(PlayerEntity player, ItemStack stack, float tickDelta) {
 		Item item = stack.getItem();
 		Vec3d look = player.getRotationVec(1.0F);
-		Vec3d start = player.getEyePos().add(look.multiply(0.16));
+		// Interpolated eye position: matches the rendered camera/crosshair
+		// between ticks, so strafing does not shift the line sideways.
+		Vec3d eyePos = player.getCameraPosVec(tickDelta);
+		Vec3d start = eyePos.add(0.0, -VANILLA_SPAWN_EYE_OFFSET, 0.0);
 
 		// --- Bow: only while drawing, with vanilla pull progress/speed ---
 		if (item instanceof BowItem) {
@@ -117,18 +132,40 @@ public final class HandPreview {
 			if (!(player instanceof ClientPlayerEntity local) || local.fishHook != null) {
 				return Optional.empty();
 			}
-			Vec3d velocity = look.multiply(0.5).add(player.getVelocity());
+			Vec3d velocity = look.multiply(0.5).add(shooterVelocity(player));
 			return Optional.of(new Preview(TrackedType.FISHING_BOBBER, start, velocity));
 		}
 
 		// --- Instantly thrown items: inherit the thrower's momentum ---
 		TrackedType thrownType = thrownTypeOf(item);
 		if (thrownType != null) {
-			Vec3d velocity = look.multiply(1.5).add(player.getVelocity());
+			Vec3d velocity = look.multiply(1.5).add(shooterVelocity(player));
 			return Optional.of(new Preview(thrownType, start, velocity));
 		}
 
 		return Optional.empty();
+	}
+
+	/**
+	 * Velocity inherited from the thrower, mirroring
+	 * {@code ProjectileEntity.setVelocity(shooter, ...)}: horizontal momentum
+	 * is always carried over, but the vertical component is only added while
+	 * airborne. On the ground the client's {@code velocity.y} constantly
+	 * holds the leftover gravity step ({@code -0.0784}), which is not real
+	 * throw momentum and would otherwise drag every standing throw downward.
+	 */
+	private static Vec3d shooterVelocity(PlayerEntity player) {
+		Vec3d velocity = player.getVelocity();
+		double shooterVelY = player.isOnGround() ? 0.0 : velocity.y;
+		return new Vec3d(velocity.x, shooterVelY, velocity.z);
+	}
+
+	private static float currentTickDelta() {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.getRenderTickCounter() == null) {
+			return 1.0F;
+		}
+		return client.getRenderTickCounter().getTickDelta(false);
 	}
 
 	private static TrackedType thrownTypeOf(Item item) {

@@ -14,6 +14,7 @@ import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.text.Text;
 
 import dev.trajectoryprediction.client.TrajectoryClient;
@@ -368,15 +369,24 @@ public class TrajectoryScreen extends Screen {
 		context.drawText(textRenderer, "\\ — меню · ] — быстрый вкл/выкл · настройки: config/trajectory-prediction.json",
 				this.panelX + 14, this.panelY + this.panelH - 18, COLOR_TEXT_DIM, false);
 
-		// All widgets (toggles, sliders, buttons, checkboxes, ...).
-		super.render(context, mouseX, mouseY, delta);
+		// All widgets (toggles, sliders, buttons, checkboxes, ...). While the
+		// modal color picker is open the background widgets are not rendered
+		// at all, so their labels can never shine through the popup.
+		if (!this.pickerOpen) {
+			super.render(context, mouseX, mouseY, delta);
 
-		// Entity list scrollbar on top of the widget pass.
-		drawEntityScrollbar(context);
+			// Entity list scrollbar on top of the widget pass.
+			drawEntityScrollbar(context);
+		}
 
-		// Color picker popup last, so it floats above everything.
+		// Color picker popup last and pushed 300 units towards the viewer, so
+		// it (and its opaque background) always float above the main menu.
 		if (this.pickerOpen) {
+			MatrixStack matrices = context.getMatrices();
+			matrices.push();
+			matrices.translate(0, 0, 300);
 			drawColorPicker(context, mouseX, mouseY);
+			matrices.pop();
 		}
 	}
 
@@ -432,11 +442,14 @@ public class TrajectoryScreen extends Screen {
 
 	private void drawColorPicker(DrawContext context, int mouseX, int mouseY) {
 		computePickerGeometry();
+		// Modal scrim over the whole screen (drawn in the +300 Z layer): dims
+		// anything behind the popup so no background text bleeds through.
+		context.fill(0, 0, this.width, this.height, 0xC8080B10);
 		TextRenderer textRenderer = textRenderer();
 		int currentArgb = ColorUtil.hsvToArgb(Math.round(this.pickerAlpha * 255.0F),
 				this.pickerHue, this.pickerSaturation, this.pickerValue);
 
-		roundedRect(context, this.pickX, this.pickY, this.pickW, this.pickH, 6, 0xF21B212B);
+		roundedRect(context, this.pickX, this.pickY, this.pickW, this.pickH, 6, 0xFF1B212B);
 		context.drawBorder(this.pickX, this.pickY, this.pickW, this.pickH,
 				this.pickingEye ? 0xFFFF00FF : COLOR_PANEL_BORDER);
 		context.drawText(textRenderer, "Выбор цвета: линия и мишень",
