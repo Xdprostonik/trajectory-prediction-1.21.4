@@ -55,16 +55,16 @@ public class ModCheckBoxWidget extends PressableWidget {
 
 	/** Rows outside the scroll viewport are hidden (not rendered, not clickable). */
 	public void setRowVisible(boolean visible) {
-		this.visible = visible;
+		this.rowVisible = visible;
 	}
 
 	@Override
 	protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {
-		if (!this.visible) {
+		if (!this.rowVisible) {
 			return;
 		}
-		int boxX = this.x;
-		int boxY = this.y + (this.height - BOX_SIZE) / 2;
+		int boxX = this.widgetX;
+		int boxY = this.widgetY + (this.widgetH - BOX_SIZE) / 2;
 
 		context.fill(boxX, boxY, boxX + BOX_SIZE, boxY + BOX_SIZE, COLOR_BOX);
 		context.drawBorder(boxX, boxY, BOX_SIZE, BOX_SIZE, this.checked ? COLOR_ACCENT : COLOR_BORDER_OFF);

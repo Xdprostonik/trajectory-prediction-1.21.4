@@ -755,7 +755,7 @@ public class TrajectoryScreen extends Screen {
 			}
 			return true;
 		}
-		return super.mouseDragged(mouseX, mouseY, deltaX, deltaY);
+		return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
 	}
 
 	@Override

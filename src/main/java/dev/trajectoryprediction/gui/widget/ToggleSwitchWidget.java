@@ -60,20 +60,17 @@ public class ToggleSwitchWidget extends PressableWidget {
 		} else {
 			trackColor = this.isHovered() ? COLOR_OFF_HOVER : COLOR_OFF;
 		}
-		if (!this.active) {
-			trackColor = 0xFF333333;
-		}
 
 		// Pill track.
-		roundedRect(context, this.x, this.y, this.width, this.height, this.height / 2, trackColor);
-		context.drawBorder(this.x, this.y, this.width, this.height, COLOR_BORDER);
+		roundedRect(context, this.widgetX, this.widgetY, this.widgetW, this.widgetH, this.widgetH / 2, trackColor);
+		context.drawBorder(this.widgetX, this.widgetY, this.widgetW, this.widgetH, COLOR_BORDER);
 
 		// Sliding knob.
-		int knobSize = this.height - 4;
-		int knobMinX = this.x + 2;
-		int knobMaxX = this.x + this.width - 2 - knobSize;
+		int knobSize = this.widgetH - 4;
+		int knobMinX = this.widgetX + 2;
+		int knobMaxX = this.widgetX + this.widgetW - 2 - knobSize;
 		int knobX = knobMinX + Math.round((knobMaxX - knobMinX) * this.animation);
-		int knobY = this.y + 2;
+		int knobY = this.widgetY + 2;
 		roundedRect(context, knobX, knobY, knobSize, knobSize, knobSize / 2, COLOR_KNOB);
 	}
 
