@@ -742,7 +742,7 @@ public class TrajectoryScreen extends Screen {
 	}
 
 	@Override
-	public boolean mouseDragged(double mouseX, double mouseY, double deltaX, double deltaY) {
+	public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
 		if (this.editingSlot != null && this.dragMode != 0) {
 			int mx = (int) mouseX;
 			int my = (int) mouseY;
@@ -828,8 +828,8 @@ public class TrajectoryScreen extends Screen {
 		return Math.max(min, Math.min(max, value));
 	}
 
-	private static void roundedRect(DrawContext context, int x, int y, int width, int height, int color) {
-		int r = Math.min(6, Math.min(width, height) / 2);
+	private static void roundedRect(DrawContext context, int x, int y, int width, int height, int radius, int color) {
+		int r = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
 		context.fill(x + r, y, x + width - r, y + height, color);
 		context.fill(x, y + r, x + width, y + height - r, color);
 		context.fill(x + 1, y + 1, x + r, y + r, color);

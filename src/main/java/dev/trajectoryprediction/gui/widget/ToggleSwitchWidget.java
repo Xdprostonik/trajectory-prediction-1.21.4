@@ -3,6 +3,7 @@ package dev.trajectoryprediction.gui.widget;
 import java.util.function.Consumer;
 
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.narration.NarrationMessageBuilder;
 import net.minecraft.client.gui.widget.PressableWidget;
 import net.minecraft.text.Text;
 
@@ -21,12 +22,35 @@ public class ToggleSwitchWidget extends PressableWidget {
 	private boolean value;
 	private float animation;
 	private final Consumer<Boolean> onChange;
+	// ClickableWidget's position/size fields are private in 1.21.4; track our own copy.
+	private int widgetX;
+	private int widgetY;
+	private int widgetW;
+	private int widgetH;
 
 	public ToggleSwitchWidget(int x, int y, int width, int height, boolean initial, Consumer<Boolean> onChange) {
 		super(x, y, width, height, Text.literal(""));
 		this.value = initial;
 		this.animation = initial ? 1.0F : 0.0F;
 		this.onChange = onChange;
+		this.widgetX = x;
+		this.widgetY = y;
+		this.widgetW = width;
+		this.widgetH = height;
+	}
+
+	@Override
+	public void setDimensionsAndPosition(int x, int y, int width, int height) {
+		super.setDimensionsAndPosition(x, y, width, height);
+		this.widgetX = x;
+		this.widgetY = y;
+		this.widgetW = width;
+		this.widgetH = height;
+	}
+
+	@Override
+	public void appendClickableNarrations(NarrationMessageBuilder builder) {
+		// No narration payload for a plain on/off switch.
 	}
 
 	@Override

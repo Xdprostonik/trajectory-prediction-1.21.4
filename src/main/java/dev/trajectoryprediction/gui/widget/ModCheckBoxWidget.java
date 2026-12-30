@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.narration.NarrationMessageBuilder;
 import net.minecraft.client.gui.widget.PressableWidget;
 import net.minecraft.text.Text;
 
@@ -26,6 +27,13 @@ public class ModCheckBoxWidget extends PressableWidget {
 	private final String labelRu;
 	private final String labelEn;
 	private final Consumer<Boolean> onChange;
+	// ClickableWidget's position/size fields are private in 1.21.4; track our own copy.
+	private int widgetX;
+	private int widgetY;
+	private int widgetW;
+	private int widgetH;
+	/** Rows outside the scroll viewport neither render nor accept clicks. */
+	private boolean rowVisible = true;
 
 	public ModCheckBoxWidget(int x, int y, int width, int height, String labelRu, String labelEn,
 			boolean initial, Consumer<Boolean> onChange) {
@@ -34,6 +42,32 @@ public class ModCheckBoxWidget extends PressableWidget {
 		this.labelEn = labelEn;
 		this.checked = initial;
 		this.onChange = onChange;
+		this.widgetX = x;
+		this.widgetY = y;
+		this.widgetW = width;
+		this.widgetH = height;
+	}
+
+	@Override
+	public void setDimensionsAndPosition(int x, int y, int width, int height) {
+		super.setDimensionsAndPosition(x, y, width, height);
+		this.widgetX = x;
+		this.widgetY = y;
+		this.widgetW = width;
+		this.widgetH = height;
+	}
+
+	@Override
+	public void appendClickableNarrations(NarrationMessageBuilder builder) {
+		// No narration payload for a plain checkbox row.
+	}
+
+	@Override
+	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+		if (!this.rowVisible) {
+			return false;
+		}
+		return super.mouseClicked(mouseX, mouseY, button);
 	}
 
 	@Override
@@ -73,7 +107,7 @@ public class ModCheckBoxWidget extends PressableWidget {
 		}
 
 		TextRenderer textRenderer = MinecraftClient.getInstance().textRenderer;
-		int textY = this.y + (this.height - 8) / 2;
+		int textY = this.widgetY + (this.widgetH - 8) / 2;
 		if (this.checked) {
 			context.drawText(textRenderer, "✓", boxX + 3, boxY + 2, 0xFFFFFFFF, false);
 		}
