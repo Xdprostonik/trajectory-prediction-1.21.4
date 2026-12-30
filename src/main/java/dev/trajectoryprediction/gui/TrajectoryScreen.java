@@ -32,11 +32,11 @@ import dev.trajectoryprediction.util.ColorUtil;
  * <ul>
  *   <li>header with the master toggle,</li>
  *   <li>left column: feature toggle switches + keybind hints,</li>
- *   <li>right column: three ARGB color rows (own / others / hit) opening an
+ *   <li>right column: one ARGB color row opening an
  *       HSV color-picker popup with alpha slider, palette swatches and a
  *       screen eyedropper; line-width / flight-time / target-size sliders;
- *       target-animation cycle button; preset buttons (PvP / Всё / Минимум),</li>
- *   <li>bottom: scrollable checkbox list of every tracked entity type with
+ *       target-animation cycle button,</li>
+ *   <li>bottom: scrollable checkbox list of every previewable own-hand item with
  *       "Выбрать все" / "Снять все" buttons.</li>
  * </ul>
  *
@@ -64,18 +64,6 @@ public class TrajectoryScreen extends Screen {
 			0xFF00FFFF, 0xFF0066FF, 0xFF8000FF, 0xFFFF00FF
 	};
 
-	/** The three configurable colors, each fully described by one ARGB int. */
-	private enum ColorSlot {
-		OWN("Свои траектории"),
-		OTHER("Траектории других игроков"),
-		HIT("Подсветка попадания");
-
-		final String label;
-
-		ColorSlot(String label) {
-			this.label = label;
-		}
-	}
 
 	private final TrajectoryConfig config;
 	private boolean built = false;
@@ -87,7 +75,6 @@ public class TrajectoryScreen extends Screen {
 	private int colorsY;
 	private int slidersY;
 	private int animationY;
-	private int presetsY;
 	private int listX, listY, listW, listH;
 	private int listTitleY;
 	private int entityScroll;
@@ -100,16 +87,13 @@ public class TrajectoryScreen extends Screen {
 	private ModSliderWidget flightTimeSlider;
 	private ModSliderWidget targetSizeSlider;
 	private ButtonWidget animationButton;
-	private ButtonWidget presetPvpButton;
-	private ButtonWidget presetAllButton;
-	private ButtonWidget presetNoneButton;
 	private ButtonWidget selectAllButton;
 	private ButtonWidget selectNoneButton;
 	private ButtonWidget doneButton;
 	private final List<ModCheckBoxWidget> entityCheckboxes = new ArrayList<>();
 
 	// --- Color picker popup state ---
-	private ColorSlot editingSlot;
+	private boolean pickerOpen;
 	private float pickerHue;
 	private float pickerSaturation;
 	private float pickerValue;
@@ -161,9 +145,8 @@ public class TrajectoryScreen extends Screen {
 
 		this.togglesY = this.panelY + 38;
 		this.colorsY = this.panelY + 38;
-		this.slidersY = this.colorsY + 18 + 3 * 18 + 10;
+		this.slidersY = this.colorsY + 18 + 18 + 10;
 		this.animationY = this.slidersY + 3 * 24 + 4;
-		this.presetsY = this.animationY + 24;
 
 		this.listTitleY = this.panelY + this.panelH - 146;
 		this.listX = this.panelX + 14;
@@ -181,13 +164,8 @@ public class TrajectoryScreen extends Screen {
 		addDrawableChild(this.masterToggle);
 
 		// Left-column feature toggles.
-		addToggle("Свои траектории", this.config.showOwnTrajectories, v -> this.config.showOwnTrajectories = v);
-		addToggle("Траектории других игроков", this.config.showOtherTrajectories, v -> this.config.showOtherTrajectories = v);
-		addToggle("Предпросмотр в руке", this.config.handPreview, v -> this.config.handPreview = v);
-		addToggle("Летящие сущности", this.config.flyingEntities, v -> this.config.flyingEntities = v);
-		addToggle("Сквозь стены (Through Walls)", this.config.throughWalls, v -> this.config.throughWalls = v);
+		addToggle("Предпросмотр в руке (только вы)", this.config.handPreview, v -> this.config.handPreview = v);
 		addToggle("Таймер до приземления", this.config.showTimer, v -> this.config.showTimer = v);
-		addToggle("Подсветка хитбоксов", this.config.showHitboxHighlight, v -> this.config.showHitboxHighlight = v);
 		addToggle("Мишень 1×1 блок", this.config.showTarget, v -> this.config.showTarget = v);
 
 		// Right-column sliders. Setters only update fields; saving happens on
@@ -218,38 +196,21 @@ public class TrajectoryScreen extends Screen {
 		}).position(0, 0).size(180, 20).build();
 		addDrawableChild(this.animationButton);
 
-		// Preset buttons.
-		this.presetPvpButton = ButtonWidget.builder(Text.literal("Пресет: PvP"), button -> {
-			this.config.applyPresetPvp();
-			refreshEntityCheckboxes();
-			this.config.save();
-		}).position(0, 0).size(70, 20).build();
-		addDrawableChild(this.presetPvpButton);
-
-		this.presetAllButton = ButtonWidget.builder(Text.literal("Пресет: Всё"), button -> {
-			this.config.applyPresetAll();
-			refreshEntityCheckboxes();
-			this.config.save();
-		}).position(0, 0).size(70, 20).build();
-		addDrawableChild(this.presetAllButton);
-
-		this.presetNoneButton = ButtonWidget.builder(Text.literal("Пресет: Нет"), button -> {
-			this.config.applyPresetNone();
-			refreshEntityCheckboxes();
-			this.config.save();
-		}).position(0, 0).size(70, 20).build();
-		addDrawableChild(this.presetNoneButton);
 
 		// Entity list buttons.
 		this.selectAllButton = ButtonWidget.builder(Text.literal("Выбрать все"), button -> {
-			this.config.applyPresetAll();
+			for (TrackedType type : TrackedType.values()) {
+				this.config.setTypeEnabled(type, true);
+			}
 			refreshEntityCheckboxes();
 			this.config.save();
 		}).position(0, 0).size(100, 18).build();
 		addDrawableChild(this.selectAllButton);
 
 		this.selectNoneButton = ButtonWidget.builder(Text.literal("Снять все"), button -> {
-			this.config.applyPresetNone();
+			for (TrackedType type : TrackedType.values()) {
+				this.config.setTypeEnabled(type, false);
+			}
 			refreshEntityCheckboxes();
 			this.config.save();
 		}).position(0, 0).size(100, 18).build();
@@ -313,17 +274,6 @@ public class TrajectoryScreen extends Screen {
 		this.animationButton.setY(this.animationY);
 		this.animationButton.setWidth(this.rightW);
 
-		int presetGap = 6;
-		int presetW = (this.rightW - presetGap * 2) / 3;
-		this.presetPvpButton.setX(this.rightX);
-		this.presetPvpButton.setY(this.presetsY);
-		this.presetPvpButton.setWidth(presetW);
-		this.presetAllButton.setX(this.rightX + presetW + presetGap);
-		this.presetAllButton.setY(this.presetsY);
-		this.presetAllButton.setWidth(presetW);
-		this.presetNoneButton.setX(this.rightX + (presetW + presetGap) * 2);
-		this.presetNoneButton.setY(this.presetsY);
-		this.presetNoneButton.setWidth(this.rightW - (presetW + presetGap) * 2);
 
 		// Entity-section buttons, right-aligned on the title row.
 		this.selectNoneButton.setX(this.panelX + this.panelW - 14 - 100);
@@ -388,7 +338,7 @@ public class TrajectoryScreen extends Screen {
 		// Left column info box under the toggles.
 		int infoY = this.togglesY + this.toggles.size() * 20 + 10;
 		String[] infoLines = {
-				"Предпросмотр в руке: жемчуг, лук, арбалет,",
+				"Только ваш персонаж: жемчуг, лук, арбалет,",
 				"трезубец, снежки, зелья, заряд ветра, удочка.",
 				"Быстрый тумблер (]): " + (TrajectoryClient.isQuickDisabled() ? "ВЫКЛ" : "ВКЛ")
 		};
@@ -398,12 +348,11 @@ public class TrajectoryScreen extends Screen {
 		}
 
 		// Right column: color rows.
-		context.drawText(textRenderer, "Цвета (клик — изменить)", this.rightX, this.colorsY - 12, COLOR_TEXT_ACCENT, false);
-		ColorSlot[] slots = ColorSlot.values();
-		for (int i = 0; i < slots.length; i++) {
-			int rowY = colorRowY(i);
-			int argb = getColor(slots[i]);
-			context.drawText(textRenderer, slots[i].label, this.rightX, rowY + 4, COLOR_TEXT, false);
+		context.drawText(textRenderer, "Цвет (клик — изменить)", this.rightX, this.colorsY - 12, COLOR_TEXT_ACCENT, false);
+		{
+			int rowY = this.colorsY;
+			int argb = this.config.color;
+			context.drawText(textRenderer, "Цвет линии и мишени", this.rightX, rowY + 4, COLOR_TEXT, false);
 			int boxX = this.rightX + this.rightW - 58;
 			context.fill(boxX, rowY + 1, boxX + 26, rowY + 15, argb);
 			context.drawBorder(boxX, rowY + 1, 26, 14, 0xFF8A94A3);
@@ -411,7 +360,7 @@ public class TrajectoryScreen extends Screen {
 		}
 
 		// Entity list background + title (checkboxes themselves are widgets).
-		context.drawText(textRenderer, "Сущности:", this.listX, this.listTitleY + 5, COLOR_TEXT_ACCENT, false);
+		context.drawText(textRenderer, "Предметы в руке:", this.listX, this.listTitleY + 5, COLOR_TEXT_ACCENT, false);
 		context.fill(this.listX, this.listY, this.listX + this.listW, this.listY + this.listH, COLOR_LIST_BG);
 		context.drawBorder(this.listX, this.listY, this.listW, this.listH, COLOR_PANEL_BORDER);
 
@@ -426,14 +375,11 @@ public class TrajectoryScreen extends Screen {
 		drawEntityScrollbar(context);
 
 		// Color picker popup last, so it floats above everything.
-		if (this.editingSlot != null) {
+		if (this.pickerOpen) {
 			drawColorPicker(context, mouseX, mouseY);
 		}
 	}
 
-	private int colorRowY(int index) {
-		return this.colorsY + index * 18;
-	}
 
 	private void drawEntityScrollbar(DrawContext context) {
 		int trackX = this.listX + this.listW + 3;
@@ -493,7 +439,7 @@ public class TrajectoryScreen extends Screen {
 		roundedRect(context, this.pickX, this.pickY, this.pickW, this.pickH, 6, 0xF21B212B);
 		context.drawBorder(this.pickX, this.pickY, this.pickW, this.pickH,
 				this.pickingEye ? 0xFFFF00FF : COLOR_PANEL_BORDER);
-		context.drawText(textRenderer, "Выбор цвета: " + this.editingSlot.label,
+		context.drawText(textRenderer, "Выбор цвета: линия и мишень",
 				this.pickX + 14, this.pickY + 10, COLOR_TEXT_ACCENT, true);
 
 		// --- Saturation/Value box: vertical fillGradient strips per saturation step ---
@@ -580,25 +526,9 @@ public class TrajectoryScreen extends Screen {
 
 	// --- Color slot <-> config mapping ---
 
-	private int getColor(ColorSlot slot) {
-		return switch (slot) {
-			case OWN -> this.config.ownColor;
-			case OTHER -> this.config.otherColor;
-			case HIT -> this.config.hitColor;
-		};
-	}
-
-	private void setColor(ColorSlot slot, int argb) {
-		switch (slot) {
-			case OWN -> this.config.ownColor = argb;
-			case OTHER -> this.config.otherColor = argb;
-			case HIT -> this.config.hitColor = argb;
-		}
-	}
-
-	private void openPicker(ColorSlot slot) {
-		this.editingSlot = slot;
-		int argb = getColor(slot);
+	private void openPicker() {
+		this.pickerOpen = true;
+		int argb = this.config.color;
 		float[] hsv = ColorUtil.rgbToHsv(argb);
 		this.pickerHue = hsv[0];
 		this.pickerSaturation = hsv[1];
@@ -609,19 +539,18 @@ public class TrajectoryScreen extends Screen {
 	}
 
 	private void closePicker() {
-		this.editingSlot = null;
+		this.pickerOpen = false;
 		this.pickingEye = false;
 		this.dragMode = 0;
 		this.config.save();
 	}
 
 	private void applyPickerToConfig() {
-		if (this.editingSlot == null) {
+		if (!this.pickerOpen) {
 			return;
 		}
-		int argb = ColorUtil.hsvToArgb(Math.round(this.pickerAlpha * 255.0F),
+		this.config.color = ColorUtil.hsvToArgb(Math.round(this.pickerAlpha * 255.0F),
 				this.pickerHue, this.pickerSaturation, this.pickerValue);
-		setColor(this.editingSlot, argb);
 	}
 
 	private void updateSvSelection(int mouseX, int mouseY) {
@@ -679,7 +608,7 @@ public class TrajectoryScreen extends Screen {
 		int mx = (int) mouseX;
 		int my = (int) mouseY;
 
-		if (this.editingSlot != null) {
+		if (this.pickerOpen) {
 			computePickerGeometry();
 			if (this.pickingEye) {
 				pickFromScreen(mouseX, mouseY);
@@ -727,15 +656,11 @@ public class TrajectoryScreen extends Screen {
 			return true;
 		}
 
-		// Color rows open the picker.
-		ColorSlot[] slots = ColorSlot.values();
-		for (int i = 0; i < slots.length; i++) {
-			int rowY = colorRowY(i);
-			int boxX = this.rightX + this.rightW - 58;
-			if (isHover(mx, my, boxX - 4, rowY, 70, 16)) {
-				openPicker(slots[i]);
-				return true;
-			}
+		// The color row opens the picker.
+		int colorBoxX = this.rightX + this.rightW - 58;
+		if (isHover(mx, my, colorBoxX - 4, this.colorsY, 70, 16)) {
+			openPicker();
+			return true;
 		}
 
 		return super.mouseClicked(mouseX, mouseY, button);
@@ -743,7 +668,7 @@ public class TrajectoryScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
-		if (this.editingSlot != null && this.dragMode != 0) {
+		if (this.pickerOpen && this.dragMode != 0) {
 			int mx = (int) mouseX;
 			int my = (int) mouseY;
 			if (this.dragMode == 1) {
@@ -773,7 +698,7 @@ public class TrajectoryScreen extends Screen {
 
 	@Override
 	public void mouseMoved(double mouseX, double mouseY) {
-		if (this.editingSlot != null && this.pickingEye) {
+		if (this.pickerOpen && this.pickingEye) {
 			pickFromScreen(mouseX, mouseY);
 		}
 		super.mouseMoved(mouseX, mouseY);
@@ -795,7 +720,7 @@ public class TrajectoryScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-		if (this.editingSlot != null && keyCode == GLFW.GLFW_KEY_ESCAPE) {
+		if (this.pickerOpen && keyCode == GLFW.GLFW_KEY_ESCAPE) {
 			closePicker();
 			return true;
 		}

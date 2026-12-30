@@ -3,9 +3,6 @@ package dev.trajectoryprediction.render;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
-import java.util.UUID;
-import java.lang.reflect.Field;
 
 import org.joml.Matrix4f;
 
@@ -20,44 +17,41 @@ import net.minecraft.client.render.VertexFormats;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
-import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.entity.projectile.ProjectileEntity;
-import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 import dev.trajectoryprediction.config.TrajectoryConfig;
 import dev.trajectoryprediction.physics.HandPreview;
 import dev.trajectoryprediction.physics.PhysicsEngine;
-import dev.trajectoryprediction.physics.TrackedType;
 import dev.trajectoryprediction.util.ColorUtil;
 
 /**
- * Collects everything that should be drawn this frame (in-hand previews and
- * already-flying entities) and renders it in the {@code WorldRenderEvents.LAST}
- * pass:
+ * Renders the local player's own in-hand throw preview in the
+ * {@code WorldRenderEvents.LAST} pass:
  *
  * <ul>
- *   <li>trajectory polylines (thick lines, config width),</li>
- *   <li>a 1x1 block target on the impact face: filled disc + ring + crosshair,
- *       optionally rotating/pulsing, oriented flush with the hit plane,</li>
- *   <li>a hit-colored recolor of line + target and an outlined hitbox when the
- *       flight would hit a player/mob,</li>
- *   <li>a billboarded "1.2s" flight-time label next to the target.</li>
+ *   <li>the predicted trajectory polyline,</li>
+ *   <li>a 1x1 block target (filled disc + ring + crosshair, optionally
+ *       rotating/pulsing) flush with the predicted impact face,</li>
+ *   <li>an optional billboarded flight-time label ("1.2s") next to the target.</li>
  * </ul>
  *
+ * <p>Deliberately <b>absent</b> (removed in the legitimate-only rework):
+ * no through-walls rendering (standard depth test everywhere, labels use the
+ * normal text layer), no tracking of other players' held items, no scanning
+ * of entities flying in the world, and no highlighting of other entities.
+ * The only input is the local player's own held item - see
+ * {@link HandPreview}.</p>
+ *
  * <p>All vertices are emitted camera-relative, as required by the world
- * renderer's matrix stack in {@code LAST}; the camera position is subtracted
- * manually. The "through walls" state is not a RenderSystem toggle (removed
- * in 1.21.4) - it selects between the two layer variants built by
- * {@link TrajectoryLayers}.</p>
+ * renderer's matrix stack in {@code LAST}.</p>
  */
 public final class TrajectoryRenderer {
 	private TrajectoryRenderer() {
 	}
 
-	/** One fully simulated trajectory ready for drawing. */
-	public record Prepared(List<Vec3d> points, PhysicsEngine.HitInfo hit, int baseColor, Box hitBox) {
+	/** One fully simulated own-throw trajectory ready for drawing. */
+	public record Prepared(List<Vec3d> points, PhysicsEngine.HitInfo hit) {
 		public boolean hasTarget() {
 			return hit.kind() != PhysicsEngine.HitKind.MAX_TICKS;
 		}
@@ -67,153 +61,27 @@ public final class TrajectoryRenderer {
 	private static final int FULL_BRIGHT = 0x00F000F0;
 
 	// ------------------------------------------------------------------
-	// Collection
+	// Collection: only the local player's own held item
 	// ------------------------------------------------------------------
 
 	public static List<Prepared> collect(ClientWorld world, PlayerEntity localPlayer, TrajectoryConfig config) {
 		List<Prepared> out = new ArrayList<>();
-		if (world == null || localPlayer == null) {
+		if (world == null || localPlayer == null || !config.handPreview) {
 			return out;
 		}
-
-		// --- In-hand previews ---
-		if (config.handPreview) {
-			if (config.showOwnTrajectories) {
-				HandPreview.forPlayer(localPlayer).ifPresent(preview -> {
-					if (config.isTypeEnabled(preview.type())) {
-						out.add(simulatePreview(world, preview, config.ownColor, localPlayer, config));
-					}
-				});
+		HandPreview.forPlayer(localPlayer).ifPresent(preview -> {
+			if (!config.isTypeEnabled(preview.type())) {
+				return;
 			}
-			if (config.showOtherTrajectories) {
-				for (Entity entity : world.getEntities()) {
-					if (!(entity instanceof PlayerEntity other) || other == localPlayer) {
-						continue;
-					}
-					HandPreview.forPlayer(other).ifPresent(preview -> {
-						if (config.isTypeEnabled(preview.type())) {
-							out.add(simulatePreview(world, preview, config.otherColor, other, config));
-						}
-					});
-				}
-			}
-		}
-
-		// --- Entities already flying in the world ---
-		if (config.flyingEntities) {
-			for (Entity entity : world.getEntities()) {
-				if (entity == null || entity == localPlayer || entity.isRemoved() || !entity.isAlive()) {
-					continue;
-				}
-				Optional<TrackedType> type = TrackedType.fromEntity(entity);
-				if (type.isEmpty() || !config.isTypeEnabled(type.get())) {
-					continue;
-				}
-				// Anything resting on the ground is not "flying" (this also filters out
-				// arrows stuck in a block, whose velocity is zero).
-				if (entity.isOnGround()) {
-					continue;
-				}
-				Vec3d velocity = entity.getVelocity();
-				if (velocity.lengthSquared() < 1.0E-6) {
-					continue;
-				}
-
-				boolean own = projectileOwner(entity, world) == localPlayer;
-				if (own && !config.showOwnTrajectories) {
-					continue;
-				}
-				if (!own && !config.showOtherTrajectories) {
-					continue;
-				}
-				int color = own ? config.ownColor : config.otherColor;
-				out.add(simulateFlying(world, entity, type.get(), color, localPlayer, config));
-			}
-		}
-
+			PhysicsEngine.SimulationResult result = PhysicsEngine.simulate(world, preview.start(), preview.velocity(),
+					preview.type().params(), config.maxFlightTicks, localPlayer);
+			out.add(new Prepared(result.points(), result.hit()));
+		});
 		return out;
 	}
 
-	// --- Projectile owner lookup ---
-	// ProjectileEntity.isOwner(...) is protected and there is no public owner getter in
-	// 1.21.4, so the owner is read from the private fields, trying both the Yarn name
-	// (dev runtime) and the intermediary name (production). Falls back to null, which
-	// the caller treats as "not owned by the local player".
-	private static Field projectileOwnerField;
-	private static Field projectileOwnerUuidField;
-	private static boolean projectileFieldsSearched;
-
-	private static Entity projectileOwner(Entity entity, ClientWorld world) {
-		if (!(entity instanceof ProjectileEntity projectile)) {
-			return null;
-		}
-		try {
-			if (!projectileFieldsSearched) {
-				projectileFieldsSearched = true;
-				projectileOwnerField = findField(ProjectileEntity.class, "owner", "field_33399");
-				projectileOwnerUuidField = findField(ProjectileEntity.class, "ownerUuid", "field_22478");
-			}
-			if (projectileOwnerField != null) {
-				Object owner = projectileOwnerField.get(projectile);
-				if (owner instanceof Entity ownerEntity) {
-					return ownerEntity;
-				}
-			}
-			if (projectileOwnerUuidField != null) {
-				Object uuid = projectileOwnerUuidField.get(projectile);
-				if (uuid instanceof UUID ownerUuid) {
-					for (Entity candidate : world.getEntities()) {
-						if (ownerUuid.equals(candidate.getUuid())) {
-							return candidate;
-						}
-					}
-				}
-			}
-		} catch (Exception ignored) {
-			// Reflection unavailable - caller treats the projectile as not owned.
-		}
-		return null;
-	}
-
-	private static Field findField(Class<?> type, String... names) {
-		for (String name : names) {
-			try {
-				Field field = type.getDeclaredField(name);
-				field.setAccessible(true);
-				return field;
-			} catch (NoSuchFieldException ignored) {
-				// try the next name
-			}
-		}
-		return null;
-	}
-
-	private static Prepared simulatePreview(ClientWorld world, HandPreview.Preview preview, int color, Entity owner,
-			TrajectoryConfig config) {
-		PhysicsEngine.SimulationResult result = PhysicsEngine.simulate(world, preview.start(), preview.velocity(),
-				preview.type().params(), config.maxFlightTicks, owner, owner);
-		return toPrepared(result, color);
-	}
-
-	private static Prepared simulateFlying(ClientWorld world, Entity entity, TrackedType type, int color,
-			Entity localPlayer, TrajectoryConfig config) {
-		Entity owner = projectileOwner(entity, world);
-		PhysicsEngine.SimulationResult result = PhysicsEngine.simulate(world, entity.getPos(), entity.getVelocity(),
-				type.params(), config.maxFlightTicks, entity, owner);
-		return toPrepared(result, color);
-	}
-
-	private static Prepared toPrepared(PhysicsEngine.SimulationResult result, int color) {
-		Box hitBox = null;
-		if (result.hit().kind() == PhysicsEngine.HitKind.ENTITY && result.hit().entity() != null) {
-			hitBox = PhysicsEngine.boundingBoxOf(result.hit().entity());
-		}
-		return new Prepared(result.points(), result.hit(), color, hitBox);
-	}
-
-
 	// ------------------------------------------------------------------
-	// Rendering
+	// Rendering (standard depth test via TrajectoryLayers, always)
 	// ------------------------------------------------------------------
 
 	public static void render(WorldRenderContext context, TrajectoryConfig config, boolean quickDisabled) {
@@ -233,66 +101,57 @@ public final class TrajectoryRenderer {
 		MatrixStack matrices = context.matrixStack();
 		Matrix4f matrix = matrices.peek().getPositionMatrix();
 		Vec3d cameraPos = context.camera().getPos();
-		boolean throughWalls = config.throughWalls;
 		double timeSeconds = System.currentTimeMillis() / 1000.0;
+		int color = config.color;
 
-		// --- Lines: trajectories, target rings, hitbox outlines ---
-		Tessellator tessellator = Tessellator.getInstance();
+		// --- Lines: trajectory + target ring ---
 		boolean anyLineWork = false;
 		for (Prepared p : prepared) {
-			if (p.points().size() >= 2 || (config.showTarget && p.hasTarget())
-					|| (config.showHitboxHighlight && p.hitBox() != null)) {
+			if (p.points().size() >= 2 || (config.showTarget && p.hasTarget())) {
 				anyLineWork = true;
 				break;
 			}
 		}
 		if (anyLineWork) {
+			Tessellator tessellator = Tessellator.getInstance();
 			BufferBuilder lines = tessellator.begin(VertexFormat.DrawMode.LINES, VertexFormats.LINES);
 			for (Prepared p : prepared) {
-			int color = effectiveColor(p, config);
-			drawPolyline(lines, matrix, p.points(), cameraPos, color);
-			if (config.showTarget && p.hasTarget()) {
-				drawTargetRing(lines, matrix, p, config, cameraPos, timeSeconds, color);
+				drawPolyline(lines, matrix, p.points(), cameraPos, color);
+				if (config.showTarget && p.hasTarget()) {
+					drawTargetRing(lines, matrix, p, config, cameraPos, timeSeconds, color);
+				}
 			}
-			if (config.showHitboxHighlight && p.hitBox() != null) {
-				drawBoxEdges(lines, matrix, p.hitBox(), cameraPos, config.hitColor);
-			}
-		}
-			TrajectoryLayers.getLines(throughWalls, config.lineWidth).draw(lines.end());
+			TrajectoryLayers.getLines(config.lineWidth).draw(lines.end());
 		}
 
 		// --- Filled target disc + crosshair bars ---
 		if (config.showTarget) {
 			boolean anyTarget = prepared.stream().anyMatch(Prepared::hasTarget);
+			Tessellator tessellator = Tessellator.getInstance();
 			if (anyTarget) {
-			BufferBuilder fan = tessellator.begin(VertexFormat.DrawMode.TRIANGLE_FAN, VertexFormats.POSITION_COLOR);
-			for (Prepared p : prepared) {
-				if (p.hasTarget()) {
-					drawTargetFan(fan, matrix, p, config, cameraPos, timeSeconds, effectiveColor(p, config));
+				BufferBuilder fan = tessellator.begin(VertexFormat.DrawMode.TRIANGLE_FAN, VertexFormats.POSITION_COLOR);
+				for (Prepared p : prepared) {
+					if (p.hasTarget()) {
+						drawTargetFan(fan, matrix, p, config, cameraPos, timeSeconds, color);
+					}
 				}
+				TrajectoryLayers.getTriangleFan().draw(fan.end());
 			}
-			TrajectoryLayers.getTriangleFan(throughWalls).draw(fan.end());
-			}
-
 			if (anyTarget) {
-			BufferBuilder quads = tessellator.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-			for (Prepared p : prepared) {
-				if (p.hasTarget()) {
-					drawTargetCross(quads, matrix, p, config, cameraPos, timeSeconds, effectiveColor(p, config));
+				BufferBuilder quads = tessellator.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
+				for (Prepared p : prepared) {
+					if (p.hasTarget()) {
+						drawTargetCross(quads, matrix, p, config, cameraPos, timeSeconds, color);
+					}
 				}
-			}
-			TrajectoryLayers.getQuads(throughWalls).draw(quads.end());
+				TrajectoryLayers.getQuads().draw(quads.end());
 			}
 		}
 
-		// --- Flight-time labels ---
+		// --- Flight-time labels (normal depth-tested text layer) ---
 		if (config.showTimer) {
-			drawTimerLabels(context, client, prepared, config, cameraPos, throughWalls);
+			drawTimerLabels(context, client, prepared, config, cameraPos);
 		}
-	}
-
-	private static int effectiveColor(Prepared prepared, TrajectoryConfig config) {
-		return prepared.hit().kind() == PhysicsEngine.HitKind.ENTITY ? config.hitColor : prepared.baseColor();
 	}
 
 	private static void drawPolyline(BufferBuilder buffer, Matrix4f matrix, List<Vec3d> points, Vec3d cameraPos, int color) {
@@ -405,44 +264,10 @@ public final class TrajectoryRenderer {
 		buffer.vertex(matrix, (float) d.x, (float) d.y, (float) d.z).color(color);
 	}
 
-	// --- Hitbox outline ----------------------------------------------------
-
-	private static void drawBoxEdges(BufferBuilder buffer, Matrix4f matrix, Box box, Vec3d cameraPos, int color) {
-		Vec3d[] corners = {
-				new Vec3d(box.minX, box.minY, box.minZ),
-				new Vec3d(box.maxX, box.minY, box.minZ),
-				new Vec3d(box.maxX, box.minY, box.maxZ),
-				new Vec3d(box.minX, box.minY, box.maxZ),
-				new Vec3d(box.minX, box.maxY, box.minZ),
-				new Vec3d(box.maxX, box.maxY, box.minZ),
-				new Vec3d(box.maxX, box.maxY, box.maxZ),
-				new Vec3d(box.minX, box.maxY, box.maxZ)
-		};
-		int[][] edges = {
-				{0, 1}, {1, 2}, {2, 3}, {3, 0},
-				{4, 5}, {5, 6}, {6, 7}, {7, 4},
-				{0, 4}, {1, 5}, {2, 6}, {3, 7}
-		};
-		for (int[] edge : edges) {
-			Vec3d a = corners[edge[0]].subtract(cameraPos);
-			Vec3d b = corners[edge[1]].subtract(cameraPos);
-			Vec3d dir = b.subtract(a);
-			float length = (float) dir.length();
-			float nx = (float) dir.x, ny = (float) dir.y, nz = (float) dir.z;
-			if (length > 1.0E-6F) {
-				nx /= length;
-				ny /= length;
-				nz /= length;
-			}
-			buffer.vertex(matrix, (float) a.x, (float) a.y, (float) a.z).color(color).normal(nx, ny, nz);
-			buffer.vertex(matrix, (float) b.x, (float) b.y, (float) b.z).color(color).normal(nx, ny, nz);
-		}
-	}
-
 	// --- Timer labels --------------------------------------------------------
 
 	private static void drawTimerLabels(WorldRenderContext context, MinecraftClient client, List<Prepared> prepared,
-			TrajectoryConfig config, Vec3d cameraPos, boolean throughWalls) {
+			TrajectoryConfig config, Vec3d cameraPos) {
 		TextRenderer textRenderer = client.textRenderer;
 		VertexConsumerProvider.Immediate consumers = client.getBufferBuilders().getEntityVertexConsumers();
 		MatrixStack matrices = context.matrixStack();
@@ -471,9 +296,10 @@ public final class TrajectoryRenderer {
 			matrices.multiply(context.camera().getRotation());
 			float scale = 0.028F;
 			matrices.scale(-scale, -scale, scale);
+			// NORMAL layer: the label obeys the standard depth test like everything else.
 			textRenderer.draw(text, -textRenderer.getWidth(text) / 2.0F, 0.0F, 0xFFFFFF,
 					true, matrices.peek().getPositionMatrix(), consumers,
-					throughWalls ? TextRenderer.TextLayerType.SEE_THROUGH : TextRenderer.TextLayerType.NORMAL,
+					TextRenderer.TextLayerType.NORMAL,
 					0, FULL_BRIGHT);
 			matrices.pop();
 		}
