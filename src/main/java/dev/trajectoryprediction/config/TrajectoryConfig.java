@@ -15,44 +15,37 @@ import dev.trajectoryprediction.TrajectoryPrediction;
 import dev.trajectoryprediction.physics.TrackedType;
 
 /**
- * All user settings of the mod, persisted as JSON in
- * {@code config/trajectory-prediction.json} (Gson, pretty printed).
+ * All user settings, persisted as JSON in {@code config/trajectory-prediction.json}.
  *
- * <p>Colors are stored as a single ARGB int ({@code 0xAARRGGBB}); the alpha
- * channel doubles as the transparency slider value in the GUI color picker,
- * so the three configured colors fully describe "own", "others" and "hit"
- * highlighting including their opacity.
+ * <p>Scope note (legitimate-only rework): this config intentionally contains
+ * <b>no</b> wall-penetrating rendering flag, no per-owner trajectory
+ * separation, no options affecting other players or entities in the
+ * world, and no presets. The mod only ever previews the local player's own
+ * in-hand throw/shot, rendered with the standard depth test.</p>
  *
- * <p>Every field has a sane default and unknown/missing JSON keys are simply
- * ignored by Gson, so hand-edited or outdated config files keep working:
- * after loading, any missing entity toggle is filled in with {@code true}.
+ * <p>The single {@link #color} (ARGB int, {@code 0xAARRGGBB}) styles both the
+ * trajectory line and the 1x1 target; its alpha byte doubles as the
+ * transparency slider value in the GUI color picker. Every field has a sane
+ * default and unknown/missing JSON keys are ignored by Gson, so configs from
+ * older versions keep loading (removed fields are simply dropped, missing
+ * entity toggles are filled in with {@code true}).</p>
  */
 public class TrajectoryConfig {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String FILE_NAME = "trajectory-prediction.json";
 
-	// --- Master switches ---------------------------------------------------
-	/** Master toggle of the mod (the big switch in the GUI header). */
+	// --- Master switches ---
+	/** Master toggle of the mod (header switch in the GUI). */
 	public boolean enabled = true;
-	/** Show trajectories belonging to the local player. */
-	public boolean showOwnTrajectories = true;
-	/** Show trajectories belonging to other players / hostile mobs. */
-	public boolean showOtherTrajectories = true;
-	/** Predict the throw/shot while an item is held (or drawn) in hand. */
+	/** Master toggle for the in-hand throw preview itself. */
 	public boolean handPreview = true;
-	/** Draw the remaining flight path of entities already flying in the world. */
-	public boolean flyingEntities = true;
-	/** Disable the depth test so trajectories render through walls. */
-	public boolean throughWalls = false;
 	/** Draw the "1.2s" flight-time label next to the target. */
 	public boolean showTimer = true;
-	/** Draw the outlined hitbox around an entity the trajectory would hit. */
-	public boolean showHitboxHighlight = true;
 	/** Draw the 1x1 block target marker at the predicted impact point. */
 	public boolean showTarget = true;
 
-	// --- Rendering parameters ----------------------------------------------
-	/** Trajectory line width in pixels (only meaningful for the line layers). */
+	// --- Rendering parameters ---
+	/** Trajectory line width in pixels. */
 	public float lineWidth = 2.0F;
 	/** How many ticks (20 ticks = 1 second) to simulate at most. */
 	public int maxFlightTicks = 200;
@@ -61,12 +54,10 @@ public class TrajectoryConfig {
 	/** Target animation mode name, see {@link TargetAnimation}. */
 	public String targetAnimation = TargetAnimation.ROTATE_PULSE.name();
 
-	// --- Colors (ARGB) -------------------------------------------------------
-	public int ownColor = 0xFF33CCFF;
-	public int otherColor = 0xFFFF9933;
-	public int hitColor = 0xFFFF4060;
+	// --- Color (ARGB, shared by line and target) ---
+	public int color = 0xFF33CCFF;
 
-	// --- Per-entity toggles --------------------------------------------------
+	// --- Per-item toggles ---
 	/** Keyed by {@link TrackedType#name()}; missing keys default to enabled. */
 	public Map<String, Boolean> entityEnabled = new HashMap<>();
 
@@ -76,7 +67,7 @@ public class TrajectoryConfig {
 		}
 	}
 
-	// --- Persistence ---------------------------------------------------------
+	// --- Persistence ---
 
 	public static Path filePath() {
 		return FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
@@ -114,7 +105,7 @@ public class TrajectoryConfig {
 		}
 	}
 
-	/** Fills in toggles for entity types that are missing in an older config file. */
+	/** Fills in toggles for item types that are missing in an older config file. */
 	public void ensureAllTypesPresent() {
 		if (this.entityEnabled == null) {
 			this.entityEnabled = new HashMap<>();
@@ -124,7 +115,7 @@ public class TrajectoryConfig {
 		}
 	}
 
-	// --- Typed accessors -----------------------------------------------------
+	// --- Typed accessors ---
 
 	public boolean isTypeEnabled(TrackedType type) {
 		return this.entityEnabled == null || this.entityEnabled.getOrDefault(type.name(), Boolean.TRUE);
@@ -145,29 +136,6 @@ public class TrajectoryConfig {
 
 	public void setTargetAnimation(TargetAnimation animation) {
 		this.targetAnimation = animation.name();
-	}
-
-	// --- Presets -------------------------------------------------------------
-
-	/** "PvP" preset: ender pearls, arrows, trident, potions and wind charges only. */
-	public void applyPresetPvp() {
-		for (TrackedType type : TrackedType.values()) {
-			setTypeEnabled(type, type.inPvpPreset());
-		}
-	}
-
-	/** "Всё" preset: every tracked entity type enabled. */
-	public void applyPresetAll() {
-		for (TrackedType type : TrackedType.values()) {
-			setTypeEnabled(type, true);
-		}
-	}
-
-	/** "Минимум" preset: every tracked entity type disabled. */
-	public void applyPresetNone() {
-		for (TrackedType type : TrackedType.values()) {
-			setTypeEnabled(type, false);
-		}
 	}
 
 	/** How the 1x1 target marker is animated while it is on screen. */

@@ -28,7 +28,7 @@ import net.minecraft.util.math.Vec3d;
  * <ul>
  *   <li>spawn point = eye position pushed 0.16 blocks along the look vector
  *       (projectile entities spawn at the eye; the small offset avoids
- *       immediately intersecting the shooter's own hitbox),</li>
+ *       immediately intersecting the thrower themselves),</li>
  *   <li>bow: speed = pullProgress * 3.0, pullProgress follows
  *       {@code BowItem.getPullProgress} and must be &gt;= 0.1 or vanilla
  *       refuses to fire,</li>
@@ -59,8 +59,8 @@ public final class HandPreview {
 
 	/**
 	 * Finds a previewable item in the player's main hand first, then offhand.
-	 * Works for the local player as well as for other players (their held item,
-	 * pitch/yaw and bow draw state are all synced by the server).
+	 * Only ever called for the local player: previews of other players'
+	 * held items were removed in the legitimate-only rework.
 	 */
 	public static Optional<Preview> forPlayer(PlayerEntity player) {
 		if (player == null || player.isSpectator() || !player.isAlive()) {
