@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
+import java.lang.reflect.Field;
 
 import org.joml.Matrix4f;
 
@@ -20,7 +22,6 @@ import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.entity.projectile.PersistentProjectileEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
@@ -80,7 +81,7 @@ public final class TrajectoryRenderer {
 			if (config.showOwnTrajectories) {
 				HandPreview.forPlayer(localPlayer).ifPresent(preview -> {
 					if (config.isTypeEnabled(preview.type())) {
-						out.add(simulatePreview(world, preview, config.ownColor, localPlayer));
+						out.add(simulatePreview(world, preview, config.ownColor, localPlayer, config));
 					}
 				});
 			}
@@ -91,7 +92,7 @@ public final class TrajectoryRenderer {
 					}
 					HandPreview.forPlayer(other).ifPresent(preview -> {
 						if (config.isTypeEnabled(preview.type())) {
-							out.add(simulatePreview(world, preview, config.otherColor, other));
+							out.add(simulatePreview(world, preview, config.otherColor, other, config));
 						}
 					});
 				}
@@ -108,10 +109,8 @@ public final class TrajectoryRenderer {
 				if (type.isEmpty() || !config.isTypeEnabled(type.get())) {
 					continue;
 				}
-				// Arrows stuck in a block and anything resting on the ground are not "flying".
-				if (entity instanceof PersistentProjectileEntity stuck && stuck.isInGround()) {
-					continue;
-				}
+				// Anything resting on the ground is not "flying" (this also filters out
+				// arrows stuck in a block, whose velocity is zero).
 				if (entity.isOnGround()) {
 					continue;
 				}
@@ -120,7 +119,7 @@ public final class TrajectoryRenderer {
 					continue;
 				}
 
-				boolean own = entity instanceof ProjectileEntity projectile && projectile.isOwner(localPlayer);
+				boolean own = projectileOwner(entity, world) == localPlayer;
 				if (own && !config.showOwnTrajectories) {
 					continue;
 				}
@@ -135,17 +134,70 @@ public final class TrajectoryRenderer {
 		return out;
 	}
 
-	private static Prepared simulatePreview(ClientWorld world, HandPreview.Preview preview, int color, Entity owner) {
+	// --- Projectile owner lookup ---
+	// ProjectileEntity.isOwner(...) is protected and there is no public owner getter in
+	// 1.21.4, so the owner is read from the private fields, trying both the Yarn name
+	// (dev runtime) and the intermediary name (production). Falls back to null, which
+	// the caller treats as "not owned by the local player".
+	private static Field projectileOwnerField;
+	private static Field projectileOwnerUuidField;
+	private static boolean projectileFieldsSearched;
+
+	private static Entity projectileOwner(Entity entity, ClientWorld world) {
+		if (!(entity instanceof ProjectileEntity projectile)) {
+			return null;
+		}
+		try {
+			if (!projectileFieldsSearched) {
+				projectileFieldsSearched = true;
+				projectileOwnerField = findField(ProjectileEntity.class, "owner", "field_33399");
+				projectileOwnerUuidField = findField(ProjectileEntity.class, "ownerUuid", "field_22478");
+			}
+			if (projectileOwnerField != null) {
+				Object owner = projectileOwnerField.get(projectile);
+				if (owner instanceof Entity ownerEntity) {
+					return ownerEntity;
+				}
+			}
+			if (projectileOwnerUuidField != null) {
+				Object uuid = projectileOwnerUuidField.get(projectile);
+				if (uuid instanceof UUID ownerUuid) {
+					for (Entity candidate : world.getEntities()) {
+						if (ownerUuid.equals(candidate.getUuid())) {
+							return candidate;
+						}
+					}
+				}
+			}
+		} catch (Exception ignored) {
+			// Reflection unavailable - caller treats the projectile as not owned.
+		}
+		return null;
+	}
+
+	private static Field findField(Class<?> type, String... names) {
+		for (String name : names) {
+			try {
+				Field field = type.getDeclaredField(name);
+				field.setAccessible(true);
+				return field;
+			} catch (NoSuchFieldException ignored) {
+				// try the next name
+			}
+		}
+		return null;
+	}
+
+	private static Prepared simulatePreview(ClientWorld world, HandPreview.Preview preview, int color, Entity owner,
+			TrajectoryConfig config) {
 		PhysicsEngine.SimulationResult result = PhysicsEngine.simulate(world, preview.start(), preview.velocity(),
-				preview.type().params(), currentMaxTicks(), owner, owner);
+				preview.type().params(), config.maxFlightTicks, owner, owner);
 		return toPrepared(result, color);
 	}
 
 	private static Prepared simulateFlying(ClientWorld world, Entity entity, TrackedType type, int color,
 			Entity localPlayer, TrajectoryConfig config) {
-		Entity owner = entity instanceof ProjectileEntity projectile && projectile.isOwner(localPlayer)
-				? localPlayer
-				: null;
+		Entity owner = projectileOwner(entity, world);
 		PhysicsEngine.SimulationResult result = PhysicsEngine.simulate(world, entity.getPos(), entity.getVelocity(),
 				type.params(), config.maxFlightTicks, entity, owner);
 		return toPrepared(result, color);
@@ -159,14 +211,6 @@ public final class TrajectoryRenderer {
 		return new Prepared(result.points(), result.hit(), color, hitBox);
 	}
 
-	// maxFlightTicks is per-config; previews use the same budget as flying entities.
-	private static int currentMaxTicks() {
-		return MAX_TICKS_HOLDER[0];
-	}
-
-	// Tiny holder so collect()/simulatePreview() keep a clean signature while
-	// render() passes the configured budget through. Single-threaded client render.
-	private static final int[] MAX_TICKS_HOLDER = {200};
 
 	// ------------------------------------------------------------------
 	// Rendering
@@ -194,8 +238,17 @@ public final class TrajectoryRenderer {
 
 		// --- Lines: trajectories, target rings, hitbox outlines ---
 		Tessellator tessellator = Tessellator.getInstance();
-		BufferBuilder lines = tessellator.begin(VertexFormat.DrawMode.LINES, VertexFormats.LINES);
+		boolean anyLineWork = false;
 		for (Prepared p : prepared) {
+			if (p.points().size() >= 2 || (config.showTarget && p.hasTarget())
+					|| (config.showHitboxHighlight && p.hitBox() != null)) {
+				anyLineWork = true;
+				break;
+			}
+		}
+		if (anyLineWork) {
+			BufferBuilder lines = tessellator.begin(VertexFormat.DrawMode.LINES, VertexFormats.LINES);
+			for (Prepared p : prepared) {
 			int color = effectiveColor(p, config);
 			drawPolyline(lines, matrix, p.points(), cameraPos, color);
 			if (config.showTarget && p.hasTarget()) {
@@ -205,13 +258,13 @@ public final class TrajectoryRenderer {
 				drawBoxEdges(lines, matrix, p.hitBox(), cameraPos, config.hitColor);
 			}
 		}
-		BuiltBuffer linesBuffer = lines.endNullable();
-		if (linesBuffer != null) {
-			TrajectoryLayers.getLines(throughWalls, config.lineWidth).draw(linesBuffer);
+			TrajectoryLayers.getLines(throughWalls, config.lineWidth).draw(lines.end());
 		}
 
 		// --- Filled target disc + crosshair bars ---
 		if (config.showTarget) {
+			boolean anyTarget = prepared.stream().anyMatch(Prepared::hasTarget);
+			if (anyTarget) {
 			BufferBuilder fan = tessellator.begin(VertexFormat.DrawMode.TRIANGLE_FAN, VertexFormats.POSITION_COLOR);
 			for (Prepared p : prepared) {
 				if (p.hasTarget()) {
@@ -219,7 +272,9 @@ public final class TrajectoryRenderer {
 				}
 			}
 			TrajectoryLayers.getTriangleFan(throughWalls).draw(fan.end());
+			}
 
+			if (anyTarget) {
 			BufferBuilder quads = tessellator.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
 			for (Prepared p : prepared) {
 				if (p.hasTarget()) {
@@ -227,6 +282,7 @@ public final class TrajectoryRenderer {
 				}
 			}
 			TrajectoryLayers.getQuads(throughWalls).draw(quads.end());
+			}
 		}
 
 		// --- Flight-time labels ---
