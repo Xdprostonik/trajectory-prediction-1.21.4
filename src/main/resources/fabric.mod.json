@@ -3,29 +3,29 @@
 	"id": "trajectory-prediction",
 	"version": "${version}",
 	"name": "Trajectory Prediction",
-	"description": "This is an example description! Tell everyone what your mod is about!",
+	"description": "Client-side trajectory & landing prediction for projectiles and moving entities (ender pearls, arrows, tridents, potions, wind charges and more) with a 1x1 block target, flight timer and a custom settings GUI.",
 	"authors": [
-		"Me!"
+		"Xdprostonik"
 	],
 	"contact": {
-		"homepage": "https://fabricmc.net/",
-		"sources": "https://github.com/FabricMC/fabric-example-mod"
+		"homepage": "https://github.com/Xdprostonik/trajectory-prediction-1.21.4",
+		"sources": "https://github.com/Xdprostonik/trajectory-prediction-1.21.4"
 	},
 	"license": "CC0-1.0",
 	"icon": "assets/trajectory-prediction/icon.png",
 	"environment": "*",
 	"entrypoints": {
 		"main": [
-			"com.example.trajectory.TrajectoryPrediction"
+			"dev.trajectoryprediction.TrajectoryPrediction"
+		],
+		"client": [
+			"dev.trajectoryprediction.client.TrajectoryClient"
 		]
 	},
-	"mixins": [
-		"trajectory-prediction.mixins.json"
-	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "~1.21.4",
-		"java": ">=21",
+		"java": ">=25",
 		"fabric-api": "*"
 	}
 }
