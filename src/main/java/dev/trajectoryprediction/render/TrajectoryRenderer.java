@@ -150,7 +150,7 @@ public final class TrajectoryRenderer {
 
 		// --- Flight-time labels (normal depth-tested text layer) ---
 		if (config.showTimer) {
-			drawTimerLabels(context, client, prepared, config, cameraPos);
+			drawTimerLabels(context, client, prepared, cameraPos);
 		}
 	}
 
@@ -267,40 +267,48 @@ public final class TrajectoryRenderer {
 	// --- Timer labels --------------------------------------------------------
 
 	private static void drawTimerLabels(WorldRenderContext context, MinecraftClient client, List<Prepared> prepared,
-			TrajectoryConfig config, Vec3d cameraPos) {
+			Vec3d cameraPos) {
 		TextRenderer textRenderer = client.textRenderer;
 		VertexConsumerProvider.Immediate consumers = client.getBufferBuilders().getEntityVertexConsumers();
 		MatrixStack matrices = context.matrixStack();
-
-		// Camera up vector, used to float the label above the target on screen.
-		Vec3d forward = Vec3d.fromPolar(context.camera().getPitch(), context.camera().getYaw());
-		Vec3d right = new Vec3d(0.0, 1.0, 0.0).crossProduct(forward);
-		Vec3d up = right.lengthSquared() < 1.0E-6
-				? new Vec3d(0.0, 1.0, 0.0)
-				: forward.crossProduct(right.normalize()).normalize();
 
 		for (Prepared p : prepared) {
 			if (!p.hasTarget()) {
 				continue;
 			}
-			String text = String.format(Locale.ROOT, "%.1fs", p.hit().ticks() / 20.0);
-			double rise = config.targetSize * 0.5 + 0.30;
-			Vec3d worldPos = p.hit().pos()
-					.add(p.hit().normal().multiply(0.06))
-					.add(up.multiply(rise))
-					.subtract(cameraPos);
+			PhysicsEngine.HitInfo hit = p.hit();
+			double seconds = hit.ticks() * 0.05;
+			String label = String.format(Locale.US, "%.1fs", seconds);
+
+			// Float the label off the surface so the glyphs never sink into the
+			// block texture: 0.15 along the face normal plus 0.25 along the
+			// surface's up direction (world-up projected onto the face plane;
+			// for floor/ceiling faces that degenerates, so lift along the
+			// normal instead - ceiling labels must hang below the face).
+			Vec3d normal = hit.normal();
+			Vec3d textPos = hit.pos().add(normal.multiply(0.15));
+			Vec3d surfaceUp = new Vec3d(0.0, 1.0, 0.0).subtract(normal.multiply(normal.y));
+			if (surfaceUp.lengthSquared() > 1.0E-4) {
+				textPos = textPos.add(surfaceUp.normalize().multiply(0.25));
+			} else {
+				textPos = textPos.add(normal.multiply(0.25));
+			}
+			Vec3d relative = textPos.subtract(cameraPos);
 
 			matrices.push();
-			matrices.translate(worldPos.x, worldPos.y, worldPos.z);
-			// Same billboard pattern vanilla uses for entity nameplates.
+			matrices.translate(relative.x, relative.y, relative.z);
+			// Billboard facing the camera (vanilla nameplate pattern): rotate by
+			// the camera orientation, then mirror-scale so the text reads correctly.
 			matrices.multiply(context.camera().getRotation());
-			float scale = 0.028F;
-			matrices.scale(-scale, -scale, scale);
-			// NORMAL layer: the label obeys the standard depth test like everything else.
-			textRenderer.draw(text, -textRenderer.getWidth(text) / 2.0F, 0.0F, 0xFFFFFF,
+			matrices.scale(-0.025F, -0.025F, 0.025F);
+			// NORMAL layer obeys the standard depth test. The text colour must be
+			// fully opaque ARGB (0xFFFFFFFF) - 0xFFFFFF has alpha 0 and is invisible.
+			// RenderSystem state is left untouched: line/target passes above have
+			// already been flushed through their RenderLayers.
+			textRenderer.draw(label, -textRenderer.getWidth(label) / 2.0F, 0.0F, 0xFFFFFFFF,
 					true, matrices.peek().getPositionMatrix(), consumers,
 					TextRenderer.TextLayerType.NORMAL,
-					0, FULL_BRIGHT);
+					0x80000000, FULL_BRIGHT);
 			matrices.pop();
 		}
 		consumers.draw();
