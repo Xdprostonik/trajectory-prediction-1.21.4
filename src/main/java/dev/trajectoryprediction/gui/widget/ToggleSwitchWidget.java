@@ -39,12 +39,40 @@ public class ToggleSwitchWidget extends PressableWidget {
 		this.widgetH = height;
 	}
 
+	// Yarn 1.21.4 signature is setDimensionsAndPosition(width, height, x, y).
 	@Override
-	public void setDimensionsAndPosition(int x, int y, int width, int height) {
-		super.setDimensionsAndPosition(x, y, width, height);
+	public void setDimensionsAndPosition(int width, int height, int x, int y) {
+		super.setDimensionsAndPosition(width, height, x, y);
 		this.widgetX = x;
 		this.widgetY = y;
 		this.widgetW = width;
+		this.widgetH = height;
+	}
+
+	// Keep the render-side copy in sync no matter which setter the screen uses;
+	// without this, setX/setY moved only the hitbox while the pill kept
+	// rendering at the constructor position (0,0).
+	@Override
+	public void setX(int x) {
+		super.setX(x);
+		this.widgetX = x;
+	}
+
+	@Override
+	public void setY(int y) {
+		super.setY(y);
+		this.widgetY = y;
+	}
+
+	@Override
+	public void setWidth(int width) {
+		super.setWidth(width);
+		this.widgetW = width;
+	}
+
+	@Override
+	public void setHeight(int height) {
+		super.setHeight(height);
 		this.widgetH = height;
 	}
 

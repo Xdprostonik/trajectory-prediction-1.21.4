@@ -249,15 +249,17 @@ public class TrajectoryScreen extends Screen {
 	}
 
 	private void positionWidgets() {
-		// Header master toggle.
-		this.masterToggle.setX(this.panelX + this.panelW - 14 - 38);
-		this.masterToggle.setY(this.panelY + 6);
+		// Header master toggle, right of the "Мод:" label.
+		// Yarn 1.21.4: setDimensionsAndPosition(width, height, x, y).
+		this.masterToggle.setDimensionsAndPosition(38, 18,
+				this.panelX + this.panelW - 14 - 38, this.panelY + 6);
 
-		// Left-column toggles sit at the right edge of their label row.
+		// Left-column toggles sit at the right edge of their label row,
+		// immediately right of their text labels.
 		for (int i = 0; i < this.toggles.size(); i++) {
 			ToggleSwitchWidget toggle = this.toggles.get(i);
-			toggle.setX(this.leftX + this.leftW - 36);
-			toggle.setY(this.togglesY + i * 20 + 1);
+			toggle.setDimensionsAndPosition(36, 16,
+					this.leftX + this.leftW - 36, this.togglesY + i * 20 + 1);
 		}
 
 		// Right column.
@@ -282,9 +284,10 @@ public class TrajectoryScreen extends Screen {
 		this.selectAllButton.setX(this.panelX + this.panelW - 14 - 100 - 6 - 100);
 		this.selectAllButton.setY(this.listTitleY);
 
-		// Done button in the footer.
-		this.doneButton.setX(this.panelX + this.panelW - 14 - 90);
-		this.doneButton.setY(this.panelY + this.panelH - 24);
+		// Done button in the footer (standard ButtonWidget via addDrawableChild;
+		// handled first by super.mouseClicked, closes the screen on click).
+		this.doneButton.setDimensionsAndPosition(90, 20,
+				this.panelX + this.panelW - 14 - 90, this.panelY + this.panelH - 24);
 	}
 
 	private String animationButtonLabel() {
@@ -671,35 +674,46 @@ public class TrajectoryScreen extends Screen {
 			return true;
 		}
 
-		// --- Color row (title + swatch) in the top-right: exact own bounds,
-		// checked before any widget dispatch so a click here opens the picker
-		// and can never fall through to the entity list below. Covers the
-		// "Цвет (клик — изменить)" title line through the swatch row; it does
-		// not overlap the master toggle (above), the sliders (below) or the
-		// checkbox list (far below).
-		int colorHitY = this.colorsY - 12;
-		int colorHitH = 28;
-		if (isHover(mx, my, this.rightX, colorHitY, this.rightW, colorHitH)) {
+		// Standard widgets first (Готово, Выбрать все, Снять все, слайдеры,
+		// тумблеры, чекбоксы): they always win over the custom hit-tests below
+		// and are never blocked by them.
+		if (super.mouseClicked(mouseX, mouseY, button)) {
+			return true;
+		}
+
+		if (button != 0) {
+			return false;
+		}
+
+		// --- Color row (title + swatch) in the top-right, exact rectangle.
+		// Covers the "Цвет (клик — изменить)" title through the swatch row; it
+		// does not overlap the master toggle (above), sliders (below) or list.
+		if (mouseX >= this.rightX && mouseX <= this.rightX + this.rightW
+				&& mouseY >= this.colorsY - 12 && mouseY <= this.colorsY + 16) {
 			openPicker();
 			return true;
 		}
 
-		// --- Entity checkbox list: handled manually from the scroll rect.
-		// The clicked row is derived from mouseY and the scroll offset, and
-		// only clicks strictly inside the visible list viewport count.
-		if (isHover(mx, my, this.listX, this.listY, this.listW, this.listH)) {
-			int rowIndex = (my - this.listY + this.entityScroll) / ROW_H;
-			if (rowIndex >= 0 && rowIndex < this.entityCheckboxes.size()) {
+		// --- Entity checkbox list fallback, exact scroll-rectangle. (Fully
+		// visible rows are normally already handled by super dispatch above;
+		// only a fully visible row is toggled here, never a clipped one.)
+		if (mouseX >= this.listX && mouseX <= this.listX + this.listW
+				&& mouseY >= this.listY && mouseY <= this.listY + this.listH) {
+			int rowIndex = (int) ((mouseY - this.listY + this.entityScroll) / ROW_H);
+			int rowY = this.listY + rowIndex * ROW_H - this.entityScroll;
+			if (rowIndex >= 0 && rowIndex < this.entityCheckboxes.size()
+					&& rowY >= this.listY && rowY + ROW_H <= this.listY + this.listH) {
 				ModCheckBoxWidget checkbox = this.entityCheckboxes.get(rowIndex);
-				checkbox.onPress(); // flips the visual state; its callback updates the config
-				// Guarantee config/input parity explicitly and persist immediately.
+				checkbox.onPress(); // flips visual state; callback updates config
 				this.config.setTypeEnabled(TrackedType.values()[rowIndex], checkbox.isChecked());
 				this.config.save();
+				return true;
 			}
-			return true; // consume clicks inside the list viewport
+			return false; // inside the list area but no fully-visible row: do not consume
 		}
 
-		return super.mouseClicked(mouseX, mouseY, button);
+		// Empty space: never consume the click (no phantom button sounds).
+		return false;
 	}
 
 	@Override
